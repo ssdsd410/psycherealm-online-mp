@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PsycheRealm Online MP — จำลองอารยธรรมมนุษย์จริง</title>
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    body { background: #0a0c10; color: #e2e8f0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    header { background: #12151c; padding: 10px 16px; border-bottom: 1px solid #222733; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    header h1 { font-size: 16px; color: #38bdf8; }
+    header span { font-size: 11px; color: #94a3b8; }
+    .server-bar { display: flex; align-items: center; gap: 6px; font-size: 11px; flex-wrap: wrap; }
+    select, input[type="text"], textarea {
+      background: #0a0c10; border: 1px solid #2d3548; color: #f8fafc;
+      padding: 6px 8px; border-radius: 6px; font-size: 12px;
+    }
+    textarea { width: 100%; min-height: 70px; resize: vertical; }
+    button { background: #0ea5e9; color: #090d14; border: none; padding: 7px 11px; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 11px; }
+    button:hover { background: #38bdf8; }
+    button.secondary { background: #222836; color: #e2e8f0; }
+    button.danger { background: #881337; color: #fecdd3; }
+    .container { display: flex; flex: 1; overflow: hidden; }
+    .sidebar { width: 315px; background: #12151c; border-right: 1px solid #222733; padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+    .warn-box { background: rgba(244, 63, 94, 0.1); border: 1px solid rgba(244, 63, 94, 0.35); color: #fda4af; font-size: 10px; padding: 7px; border-radius: 6px; line-height: 1.4; }
+    .civ-box, .bot-card, .log-item, .chat-msg { background: #0a0c10; border: 1px solid #222733; border-radius: 6px; padding: 7px 8px; font-size: 11px; }
+    .world-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0e1310; padding: 8px; overflow: hidden; }
+    canvas { background: #141c16; border: 1px solid #243328; border-radius: 8px; max-width: 100%; max-height: 100%; }
+    .stats-bar { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; color: #cbd5e1; margin-top: 6px; background: #12151c; padding: 5px 14px; border-radius: 20px; border: 1px solid #222733; }
+    .log-panel { width: 360px; background: #12151c; border-left: 1px solid #222733; padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+    .tabs { display: flex; gap: 5px; }
+    .tabs button { flex: 1; }
+    .scroll-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .matrix-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 10px; color: #94a3b8; margin-top: 4px; }
+    .online-pills { display: flex; flex-wrap: wrap; gap: 4px; }
+    .pill { background: #162635; color: #7dd3fc; border: 1px solid #27445e; padding: 2px 7px; border-radius: 999px; font-size: 10px; }
+    .chat-row { display: flex; gap: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>PsycheRealm Online MP</h1>
+      <span id="connStatus">กำลังเชื่อมต่อเซิร์ฟเวอร์...</span>
+    </div>
+    <div class="server-bar">
+      <input type="text" id="nicknameInput" style="width:120px;" placeholder="ชื่อผู้เล่น" />
+      <button class="secondary" onclick="saveProfile()">อัปเดตชื่อ</button>
+      <select id="serverSelect" onchange="joinSelectedServer()">
+        <option value="alpha">alpha</option>
+        <option value="beta">beta</option>
+      </select>
+      <button class="secondary" onclick="createServer()">+ สร้างเซิร์ฟ</button>
+      <button class="secondary" onclick="socket.emit('bot:samples')">+ เสกตัวอย่าง</button>
+      <button class="danger" onclick="socket.emit('server:reset')">รีเซ็ตเซิร์ฟ</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="sidebar">
+      <div class="warn-box">
+        ⚠️ <b>มัลติเพลเยอร์ + ล็อกตัวตนถาวร:</b> ตัวละครเดินและสร้างอารยธรรมเองอัตโนมัติ ลบได้เฉพาะของตัวเอง
+      </div>
+      <div>
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">ผู้เล่นออนไลน์ในห้อง (<span id="onlineCount">0</span>)</div>
+        <div id="onlineList" class="online-pills"></div>
+      </div>
+      <input type="text" id="botName" placeholder="ชื่อมนุษย์" />
+      <textarea id="botPrompt" placeholder="พิมพ์ตัวตน ความคิด ความดี/ชั่ว เหลี่ยม ศรัทธา เป้าหมาย..."></textarea>
+      <button onclick="createLockedBot()">🔒 ล็อกตัวตนลงเซิร์ฟเวอร์</button>
+      <div id="civSummary" class="civ-box">กำลังโหลด...</div>
+    </div>
+
+    <div class="world-wrap">
+      <canvas id="worldCanvas" width="700" height="520"></canvas>
+      <div class="stats-bar">
+        <span>มีชีวิต: <b id="sAlive">0</b></span>
+        <span>ประเทศ: <b id="sNations">0</b></span>
+        <span>ลัทธิ: <b id="sReligions">0</b></span>
+        <span>สงคราม: <b id="sWars">0</b></span>
+        <span>ปีที่: <b id="sYear">1</b></span>
+      </div>
+    </div>
+
+    <div class="log-panel">
+      <div class="tabs">
+        <button id="tabLog" onclick="switchTab('log')">ประวัติศาสตร์</button>
+        <button id="tabBots" class="secondary" onclick="switchTab('bots')">ประชากร (<span id="botCount">0</span>)</button>
+        <button id="tabChat" class="secondary" onclick="switchTab('chat')">แชทห้อง</button>
+      </div>
+      <div id="logBox" class="scroll-box"></div>
+      <div id="botsBox" class="scroll-box" style="display:none;"></div>
+      <div id="chatBox" class="scroll-box" style="display:none;">
+        <div id="chatMessages" class="scroll-box"></div>
+        <div class="chat-row">
+          <input type="text" id="chatInput" style="flex:1;" placeholder="พิมพ์ข้อความถึงคนในเซิร์ฟ..." onkeydown="if(event.key==='Enter')sendChat()" />
+          <button onclick="sendChat()">ส่ง</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SERVER_URL = 'https://psycherealm-server.onrender.com';
+    const clientId = localStorage.getItem('psycherealm_client_id') || (() => {
+      const id = 'u-' + Math.random().toString(36).slice(2, 12);
+      localStorage.setItem('psycherealm_client_id', id);
+      return id;
+    })();
+    let nickname = localStorage.getItem('psycherealm_nick') || `Player-${clientId.slice(-4)}`;
+    document.getElementById('nicknameInput').value = nickname;
+
+    const socket = io(SERVER_URL, { transports: ['websocket', 'polling'] });
+    const canvas = document.getElementById('worldCanvas');
+    const ctx = canvas.getContext('2d');
+    let world = null;
+    let online = [];
+
+    socket.on('connect', () => {
+      document.getElementById('connStatus').textContent = `ออนไลน์ (${SERVER_URL})`;
+      const currentServer = document.getElementById('serverSelect').value || 'alpha';
+      socket.emit('player:auth', { clientId, nickname, serverId: currentServer });
+    });
+    socket.on('disconnect', () => {
+      document.getElementById('connStatus').textContent = 'ขาดการเชื่อมต่อ (กำลังลองใหม่...)';
+    });
+
+    socket.on('world:state', ({ servers, online: list, world: state }) => {
+      world = state;
+      online = list || [];
+      const sel = document.getElementById('serverSelect');
+      const current = sel.value;
+      sel.innerHTML = servers.map((s) => `<option value="${s}">${s}</option>`).join('');
+      if (servers.includes(state.id)) sel.value = state.id;
+      else if (current) sel.value = current;
+      renderUI();
+      draw();
+    });
+
+    function saveProfile() {
+      nickname = document.getElementById('nicknameInput').value.trim().slice(0, 20) || nickname;
+      localStorage.setItem('psycherealm_nick', nickname);
+      socket.emit('player:auth', { clientId, nickname, serverId: document.getElementById('serverSelect').value });
+    }
+
+    function joinSelectedServer() {
+      socket.emit('server:join', document.getElementById('serverSelect').value);
+    }
+
+    function createServer() {
+      const name = prompt('ชื่อเซิร์ฟเวอร์ใหม่ (a-z, 0-9, -):');
+      if (!name) return;
+      socket.emit('server:join', name);
+    }
+
+    function createLockedBot() {
+      const name = document.getElementById('botName').value.trim();
+      const promptText = document.getElementById('botPrompt').value.trim();
+      if (!promptText) return alert('กรุณากรอกข้อมูลตัวตนก่อนครับ');
+      socket.emit('bot:create', { name, prompt: promptText, clientId, nickname });
+      document.getElementById('botName').value = '';
+      document.getElementById('botPrompt').value = '';
+    }
+
+    function deleteBot(botId) {
+      socket.emit('bot:delete', { botId, clientId });
+    }
+
+    function sendChat() {
+      const input = document.getElementById('chatInput');
+      const text = input.value.trim();
+      if (!text) return;
+      socket.emit('chat:send', { text, clientId, nickname });
+      input.value = '';
+    }
+
+    function switchTab(tab) {
+      document.getElementById('logBox').style.display = tab === 'log' ? 'flex' : 'none';
+      document.getElementById('botsBox').style.display = tab === 'bots' ? 'flex' : 'none';
+      document.getElementById('chatBox').style.display = tab === 'chat' ? 'flex' : 'none';
+      document.getElementById('tabLog').className = tab === 'log' ? '' : 'secondary';
+      document.getElementById('tabBots').className = tab === 'bots' ? '' : 'secondary';
+      document.getElementById('tabChat').className = tab === 'chat' ? '' : 'secondary';
+    }
+
+    function renderUI() {
+      if (!world) return;
+      document.getElementById('onlineCount').textContent = online.length;
+      document.getElementById('onlineList').innerHTML = online.map((p) => `<span class="pill">${p.nickname}</span>`).join('');
+
+      document.getElementById('sAlive').textContent = world.bots.filter((b) => b.alive).length;
+      document.getElementById('sNations').textContent = world.nations.length;
+      document.getElementById('sReligions').textContent = world.religions.length;
+      document.getElementById('sWars').textContent = world.wars;
+      document.getElementById('sYear').textContent = Math.floor(world.tick / 120) + 1;
+      document.getElementById('botCount').textContent = world.bots.length;
+
+      const natText = world.nations.map((n) => `🏛️ <b>${n.name}</b> (${n.members.length})`).join('<br/>') || 'ยังไม่มีประเทศ';
+      const relText = world.religions.map((r) => `🔮 <b>${r.name}</b> (${r.followers.length})`).join('<br/>') || 'ยังไม่มีลัทธิ';
+      document.getElementById('civSummary').innerHTML = `${natText}<hr style="border-color:#222733;margin:6px 0;"/>${relText}`;
+
+      document.getElementById('logBox').innerHTML = world.logs
+        .map((l) => `<div class="log-item"><span style="color:#64748b;">[ปี ${l.year}]</span> ${l.msg}</div>`)
+        .join('');
+
+      document.getElementById('chatMessages').innerHTML = (world.chat || [])
+        .map((m) => `<div class="chat-msg"><b style="color:#38bdf8;">${m.sender}:</b> ${m.text}</div>`)
+        .join('');
+
+      document.getElementById('botsBox').innerHTML = world.bots
+        .map((b) => {
+          const canDelete = b.ownerId === clientId;
+          return `
+            <div class="bot-card" style="opacity:${b.alive ? 1 : 0.45}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong style="color:${b.dna.color};">${b.alive ? '●' : '✝'} ${b.name} (${b.dna.mbti})</strong>
+                ${canDelete ? `<button class="danger" onclick="deleteBot('${b.id}')">ลบ</button>` : ''}
+              </div>
+              <div style="font-size:10px;color:#64748b;">โดย ${b.ownerName || 'Guest'} ${b.gen > 1 ? `• Gen ${b.gen}` : ''}</div>
+              <div class="matrix-grid">
+                <span>สุขภาพ: ${b.dna.health}%</span><span>อายุ: ${b.age}</span>
+                <span>IQ: ${b.dna.iq}</span><span>EQ: ${b.dna.eq}</span>
+                <span>ความดี: ${b.dna.morality}%</span><span>ความชั่ว: ${b.dna.malice}%</span>
+                <span>เหลี่ยม: ${b.dna.cunning}%</span><span>ศรัทธา: ${b.dna.faith}%</span>
+              </div>
+            </div>`;
+        })
+        .join('');
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!world) return;
+
+      for (const n of world.nations) {
+        ctx.strokeStyle = n.color;
+        ctx.globalAlpha = 0.25;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 48 + n.members.length * 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = n.color;
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`🏛️ ${n.name}`, n.x, n.y - 54);
+      }
+
+      for (const r of world.resources) {
+        ctx.fillStyle = r.type === 'food' ? '#22c55e' : r.type === 'mat' ? '#a16207' : '#facc15';
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (const b of world.bots) {
+        if (!b.alive) continue;
+        ctx.fillStyle = b.dna.color;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${b.name}${b.weapon ? '⚔️' : ''}`, b.x, b.y - 10);
+      }
+    }
+  </script>
+</body>
+</html>

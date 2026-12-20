@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PsycheRealm Online — Civilization & Society Simulator</title>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #131c31;
+      --panel-2: #1b2742;
+      --border: #2c3d63;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+    header {
+      background: var(--panel); border-bottom: 1px solid var(--border);
+      padding: 12px 18px; display: flex; flex-wrap: wrap; gap: 10px;
+      justify-content: space-between; align-items: center;
+    }
+    .meta { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 0.9rem; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 0.82rem; }
+    .online { background: rgba(34,197,94,0.18); color: #86efac; border: 1px solid #22c55e; }
+    .offline { background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid #ef4444; }
+    .grid {
+      display: grid; grid-template-columns: 1.5fr 1fr; gap: 14px;
+      padding: 14px; max-width: 1360px; width: 100%; margin: 0 auto; flex: 1;
+    }
+    @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    canvas { width: 100%; height: 420px; background: #070d19; border-radius: 10px; border: 1px solid var(--border); }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    input, select, button {
+      padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--panel-2); color: var(--text); font-size: 0.9rem;
+    }
+    input { flex: 1; min-width: 140px; }
+    button { background: #0284c7; border: none; font-weight: 600; cursor: pointer; }
+    button:hover { background: #0369a1; }
+    button.warn { background: #b91c1c; }
+    button.warn:hover { background: #991b1b; }
+    .list { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+    .item { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.86rem; }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+    .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab.active { background: #38bdf8; color: #061224; }
+    .err { color: #fca5a5; font-size: 0.85rem; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <strong>PsycheRealm Online</strong>
+      <span class="muted">Multiplayer Civilization &amp; Society</span>
+    </div>
+    <div class="meta">
+      <span>วันที่ <strong id="dayText">1</strong> (Tick <span id="tickText">0</span>)</span>
+      <span>ตัวตน: <strong id="identityText">ยังไม่ล็อก</strong></span>
+      <span id="connBadge" class="badge offline">กำลังเชื่อมต่อ...</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="panel">
+      <div class="row" id="authBox">
+        <input id="nameInput" placeholder="ชื่อตัวละคร (ล็อกถาวร)" maxlength="24" />
+        <input id="secretInput" type="password" placeholder="รหัสลับอย่างน้อย 4 ตัว" />
+        <button id="authBtn">ล็อกตัวตน / เข้าเล่น</button>
+        <button id="clearTokenBtn" class="warn" title="ล้างเซสชันเครื่องนี้">ล้างแคช</button>
+      </div>
+      <div class="err" id="authErr"></div>
+
+      <canvas id="worldCanvas" width="800" height="500"></canvas>
+
+      <div class="panel" style="padding:10px;">
+        <strong>แชทโลก</strong>
+        <div class="list" id="chatList" style="max-height:140px;"></div>
+        <div class="row">
+          <input id="chatInput" placeholder="ส่งข้อความถึงทุกคนในโลก..." />
+          <button id="chatSend">ส่ง</button>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="tabs">
+        <button class="tab active" data-tab="nations">ประเทศ</button>
+        <button class="tab" data-tab="cults">ลัทธิ</button>
+        <button class="tab" data-tab="family">ครอบครัว</button>
+        <button class="tab" data-tab="events">บันทึกโลก</button>
+      </div>
+
+      <div id="tab-nations" class="tab-pane">
+        <div class="row">
+          <input id="nationName" placeholder="ชื่อประเทศใหม่ (ใช้ 40 ทอง)" />
+          <button id="createNationBtn">สถาปนา</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <select id="nationSelect"></select>
+          <button id="joinNationBtn">เข้าร่วม</button>
+          <button id="warBtn" class="warn">ประกาศสงคราม</button>
+        </div>
+        <div class="list" id="nationList" style="margin-top:10px;"></div>
+      </div>
+
+      <div id="tab-cults" class="tab-pane" style="display:none;">
+        <div class="row">
+          <input id="cultName" placeholder="ชื่อลัทธิใหม่" />
+          <input id="cultTenet" placeholder="คำสอนหลัก" />
+          <button id="createCultBtn">ก่อตั้ง</button>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <select id="cultSelect"></select>
+          <button id="joinCultBtn">เข้าร่วมลัทธิ</button>
+        </div>
+        <div class="list" id="cultList" style="margin-top:10px;"></div>
+      </div>
+
+      <div id="tab-family" class="tab-pane" style="display:none;">
+        <div class="row">
+          <select id="partnerSelect"></select>
+          <button id="marryBtn">แต่งงาน</button>
+          <button id="childBtn">มีทายาท</button>
+        </div>
+        <div class="list" id="familyList" style="margin-top:10px;"></div>
+      </div>
+
+      <div id="tab-events" class="tab-pane" style="display:none;">
+        <div class="list" id="eventList"></div>
+      </div>
+
+      <div class="panel" style="padding:10px; margin-top:auto;">
+        <strong>ประชากร &amp; บอท (<span id="popCount">0</span>)</strong>
+        <div class="list" id="entityList" style="max-height:170px;"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const SERVER_URL = "https://psycherealm-online-mp-1.onrender.com";
+    const STORAGE_KEY = "psycherealm_identity_token";
+
+    const socket = io(SERVER_URL, {
+      transports: ["websocket", "polling"],
+      reconnection: true,
+      reconnectionDelay: 2000
+    });
+
+    let worldState = { entities: [], nations: [], cults: [], families: [], events: [], day: 1, tick: 0 };
+    let myEntityId = null;
+
+    const connBadge = document.getElementById("connBadge");
+    const canvas = document.getElementById("worldCanvas");
+    const ctx = canvas.getContext("2d");
+
+    function addChat(sender, text) {
+      const chatList = document.getElementById("chatList");
+      const div = document.createElement("div");
+      div.className = "item";
+      div.innerHTML = `<strong>${escapeHtml(sender)}:</strong> ${escapeHtml(text)}`;
+      chatList.appendChild(div);
+      chatList.scrollTop = chatList.scrollHeight;
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    socket.on("connect", () => {
+      connBadge.textContent = "ออนไลน์";
+      connBadge.className = "badge online";
+      const savedToken = localStorage.getItem(STORAGE_KEY);
+      if (savedToken) {
+        socket.emit("auth:identity", { token: savedToken }, (res) => {
+          if (res && res.ok) {
+            myEntityId = res.entityId;
+            document.getElementById("identityText").textContent = "ล็อกแล้ว";
+          }
+        });
+      }
+    });
+
+    socket.on("disconnect", () => {
+      connBadge.textContent = "ขาดการเชื่อมต่อ";
+      connBadge.className = "badge offline";
+    });
+
+    socket.on("world:notice", (msg) => {
+      document.getElementById("authErr").textContent = msg;
+    });
+
+    socket.on("chat:msg", (m) => addChat(m.sender, m.text));
+
+    socket.on("world:state", (state) => {
+      worldState = state;
+      renderAll();
+    });
+
+    function renderAll() {
+      document.getElementById("dayText").textContent = worldState.day;
+      document.getElementById("tickText").textContent = worldState.tick;
+
+      const nationMap = Object.fromEntries(worldState.nations.map((n) => [n.id, n]));
+      const entityMap = Object.fromEntries(worldState.entities.map((e) => [e.id, e]));
+
+      if (myEntityId && entityMap[myEntityId]) {
+        document.getElementById("identityText").textContent =
+          `${entityMap[myEntityId].name} (${entityMap[myEntityId].gold} ทอง)`;
+      }
+
+      // Nations
+      const nationList = document.getElementById("nationList");
+      const nationSelect = document.getElementById("nationSelect");
+      nationList.innerHTML = "";
+      nationSelect.innerHTML = "";
+      worldState.nations.forEach((n) => {
+        const div = document.createElement("div");
+        div.className = "item";
+        const wars = n.atWarWith.map((id) => nationMap[id]?.name || id).join(", ");
+        div.innerHTML = `<strong style="color:${n.color}">${escapeHtml(n.name)}</strong> · ประชากร ${n.population} · ทอง ${n.gold} · กองทัพ ${n.military}` +
+          (wars ? `<div class="muted" style="color:#fca5a5;">ทำสงครามกับ: ${escapeHtml(wars)}</div>` : "");
+        nationList.appendChild(div);
+
+        const opt = document.createElement("option");
+        opt.value = n.id;
+        opt.textContent = n.name;
+        nationSelect.appendChild(opt);
+      });
+
+      // Cults
+      const cultList = document.getElementById("cultList");
+      const cultSelect = document.getElementById("cultSelect");
+      cultList.innerHTML = "";
+      cultSelect.innerHTML = "";
+      worldState.cults.forEach((c) => {
+        const div = document.createElement("div");
+        div.className = "item";
+        div.innerHTML = `<strong>${escapeHtml(c.name)}</strong> · สมาชิก ${c.members}<div class="muted">${escapeHtml(c.tenet)}</div>`;
+        cultList.appendChild(div);
+
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = c.name;
+        cultSelect.appendChild(opt);
+      });
+
+      // Family & partners
+      const partnerSelect = document.getElementById("partnerSelect");
+      partnerSelect.innerHTML = "";
+      worldState.entities.filter((e) => e.alive && e.id !== myEntityId).forEach((e) => {
+        const opt = document.createElement("option");
+        opt.value = e.id;
+        opt.textContent = `${e.name} ${e.isBot ? "(บอท)" : "(ผู้เล่น)"}`;
+        partnerSelect.appendChild(opt);
+      });
+
+      const familyList = document.getElementById("familyList");
+      familyList.innerHTML = "";
+      worldState.families.forEach((f) => {
+        const div = document.createElement("div");
+        div.className = "item";
+        div.textContent = f.label;
+        familyList.appendChild(div);
+      });
+
+      // Events
+      const eventList = document.getElementById("eventList");
+      eventList.innerHTML = "";
+      worldState.events.forEach((ev) => {
+        const div = document.createElement("div");
+        div.className = "item";
+        div.textContent = ev.text;
+        eventList.appendChild(div);
+      });
+
+      // Entities
+      document.getElementById("popCount").textContent = worldState.entities.length;
+      const entityList = document.getElementById("entityList");
+      entityList.innerHTML = "";
+      worldState.entities.slice(0, 40).forEach((e) => {
+        const nat = nationMap[e.nationId];
+        const spouse = e.spouseId && entityMap[e.spouseId] ? ` · คู่: ${entityMap[e.spouseId].name}` : "";
+        const div = document.createElement("div");
+        div.className = "item";
+        div.innerHTML = `<strong>${escapeHtml(e.name)}</strong> ${e.isBot ? '<span class="muted">[บอท]</span>' : '<span style="color:#86efac">[ผู้เล่น]</span>'}` +
+          `<div class="muted">${nat ? escapeHtml(nat.name) : "ไร้สังกัด"} · ${escapeHtml(e.trait)} · ${escapeHtml(e.lastAction)}${escapeHtml(spouse)}</div>`;
+        entityList.appendChild(div);
+      });
+
+      drawMap(nationMap);
+    }
+
+    function drawMap(nationMap) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "rgba(148,163,184,0.08)";
+      for (let x = 0; x < canvas.width; x += 50) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+      }
+      for (let y = 0; y < canvas.height; y += 50) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+      }
+
+      for (const e of worldState.entities) {
+        if (!e.alive) continue;
+        const color = nationMap[e.nationId]?.color || "#cbd5e1";
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.id === myEntityId ? 8 : (e.isBot ? 5 : 7), 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        if (e.id === myEntityId) {
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = "#ffffff";
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "11px sans-serif";
+        ctx.fillText(e.name, e.x + 9, e.y + 4);
+      }
+    }
+
+    // Tabs
+    document.querySelectorAll(".tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const target = btn.dataset.tab;
+        document.querySelectorAll(".tab-pane").forEach((p) => (p.style.display = "none"));
+        document.getElementById("tab-" + target).style.display = "block";
+      });
+    });
+
+    // Auth
+    document.getElementById("authBtn").addEventListener("click", () => {
+      const name = document.getElementById("nameInput").value.trim();
+      const secret = document.getElementById("secretInput").value.trim();
+      document.getElementById("authErr").textContent = "";
+      socket.emit("auth:identity", { name, secret }, (res) => {
+        if (!res || !res.ok) {
+          document.getElementById("authErr").textContent = res?.error || "เข้าสู่ระบบไม่สำเร็จ";
+          return;
+        }
+        localStorage.setItem(STORAGE_KEY, res.token);
+        myEntityId = res.entityId;
+        renderAll();
+      });
+    });
+
+    document.getElementById("clearTokenBtn").addEventListener("click", () => {
+      localStorage.removeItem(STORAGE_KEY);
+      myEntityId = null;
+      document.getElementById("identityText").textContent = "ยังไม่ล็อก";
+    });
+
+    // Actions
+    document.getElementById("createNationBtn").addEventListener("click", () => {
+      socket.emit("nation:create", { name: document.getElementById("nationName").value });
+      document.getElementById("nationName").value = "";
+    });
+    document.getElementById("joinNationBtn").addEventListener("click", () => {
+      socket.emit("nation:join", { nationId: document.getElementById("nationSelect").value });
+    });
+    document.getElementById("warBtn").addEventListener("click", () => {
+      socket.emit("nation:war", { targetNationId: document.getElementById("nationSelect").value });
+    });
+    document.getElementById("createCultBtn").addEventListener("click", () => {
+      socket.emit("cult:create", {
+        name: document.getElementById("cultName").value,
+        tenet: document.getElementById("cultTenet").value
+      });
+      document.getElementById("cultName").value = "";
+      document.getElementById("cultTenet").value = "";
+    });
+    document.getElementById("joinCultBtn").addEventListener("click", () => {
+      socket.emit("cult:join", { cultId: document.getElementById("cultSelect").value });
+    });
+    document.getElementById("marryBtn").addEventListener("click", () => {
+      socket.emit("family:marry", { partnerId: document.getElementById("partnerSelect").value });
+    });
+    document.getElementById("childBtn").addEventListener("click", () => {
+      socket.emit("family:child");
+    });
+    document.getElementById("chatSend").addEventListener("click", () => {
+      const input = document.getElementById("chatInput");
+      if (!input.value.trim()) return;
+      socket.emit("chat:send", { message: input.value });
+      input.value = "";
+    });
+    document.getElementById("chatInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") document.getElementById("chatSend").click();
+    });
+  </script>
+</body>
+</html>

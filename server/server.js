@@ -360,6 +360,3 @@ setInterval(() => {
 server.listen(PORT, () => {
   console.log(`PsycheRealm 3D Earth Ultra server listening on port ${PORT}`);
 });
-```[span_3](start_span)[span_3](end_span)
-
----

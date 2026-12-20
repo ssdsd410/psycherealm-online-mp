@@ -1,7 +1,7 @@
 {
   "name": "psycherealm-online-server",
-  "version": "1.0.0",
-  "description": "Multiplayer Civilization & Society Simulation Server",
+  "version": "3.0.0",
+  "description": "Multiplayer 3D Earth Civilization Server (No Bots, Real-time Sync)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

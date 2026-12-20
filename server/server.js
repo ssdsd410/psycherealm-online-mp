@@ -27,9 +27,28 @@ const io = new Server(server, {
 });
 
 const COLORS = ["#38bdf8", "#f43f5e", "#f59e0b", "#10b981", "#a855f7", "#fb923c", "#2dd4bf"];
+const DEFAULT_STYLE = { skin: "#f1c27d", hair: "#1f130d", outfit: "#38bdf8" };
 
 function rand(min, max) {
   return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function sanitizeStyle(style) {
+  if (!style || typeof style !== "object") return { ...DEFAULT_STYLE };
+  const hexRegex = /^#[0-9a-fA-F]{6}$/;
+  return {
+    skin: hexRegex.test(style.skin) ? style.skin : DEFAULT_STYLE.skin,
+    hair: hexRegex.test(style.hair) ? style.hair : DEFAULT_STYLE.hair,
+    outfit: hexRegex.test(style.outfit) ? style.outfit : DEFAULT_STYLE.outfit
+  };
+}
+
+function normalizeLon(lon) {
+  let norm = Number(lon);
+  if (!Number.isFinite(norm)) return 0;
+  while (norm > 180) norm -= 360;
+  while (norm < -180) norm += 360;
+  return norm;
 }
 
 function createInitialWorld() {
@@ -56,8 +75,16 @@ function loadWorld() {
       const raw = JSON.parse(fs.readFileSync(SAVE_FILE, "utf8"));
       if (raw && raw.entities && raw.nations) {
         for (const [id, ent] of Object.entries(raw.entities)) {
-          if (ent.isBot) delete raw.entities[id];
+          if (!ent || ent.isBot) {
+            delete raw.entities[id];
+          } else {
+            ent.online = false;
+          }
         }
+        raw.identities = raw.identities || {};
+        raw.cults = Array.isArray(raw.cults) ? raw.cults : [];
+        raw.families = Array.isArray(raw.families) ? raw.families : [];
+        raw.events = Array.isArray(raw.events) ? raw.events : [];
         return raw;
       }
     } catch (e) {
@@ -71,7 +98,9 @@ let world = loadWorld();
 
 function saveWorld() {
   try {
-    fs.writeFileSync(SAVE_FILE, JSON.stringify(world, null, 2));
+    const tmpFile = SAVE_FILE + ".tmp";
+    fs.writeFileSync(tmpFile, JSON.stringify(world, null, 2));
+    fs.renameSync(tmpFile, SAVE_FILE);
   } catch (e) {
     console.error("Failed to save world.json:", e.message);
   }
@@ -91,7 +120,7 @@ function hashSecret(secret) {
 }
 
 function getPublicState() {
-  const players = Object.values(world.entities).filter((e) => !e.isBot);
+  const players = Object.values(world.entities).filter((e) => e && !e.isBot);
 
   const cultCounts = {};
   for (const c of world.cults) cultCounts[c.id] = 0;
@@ -119,7 +148,13 @@ function getPublicState() {
 }
 
 app.get("/health", (req, res) => {
-  res.json({ ok: true, mode: "3d-earth-ultra-no-bots", day: world.day, tick: world.tick, players: Object.keys(world.entities).length });
+  res.json({
+    ok: true,
+    mode: "3d-earth-ultra-no-bots",
+    day: world.day,
+    tick: world.tick,
+    players: Object.keys(world.entities).length
+  });
 });
 
 app.get("/state", (req, res) => {
@@ -131,7 +166,8 @@ const socketToEntity = new Map();
 io.on("connection", (socket) => {
   socket.emit("world:state", getPublicState());
 
-  socket.on("auth:identity", ({ name, secret, token, style }, cb) => {
+  socket.on("auth:identity", (payload = {}, cb) => {
+    const { name, secret, token, style } = payload;
     const cleanName = String(name || "").trim().slice(0, 24);
     const cleanSecret = String(secret || "").trim();
 
@@ -140,7 +176,7 @@ io.on("connection", (socket) => {
       const ent = world.entities[rec.id];
       if (ent) {
         ent.online = true;
-        if (style) ent.style = style;
+        if (style) ent.style = sanitizeStyle(style);
         socketToEntity.set(socket.id, ent.id);
         socket.emit("auth:ok", { token, entityId: ent.id, name: ent.name });
         io.emit("world:state", getPublicState());
@@ -168,7 +204,7 @@ io.on("connection", (socket) => {
       const ent = world.entities[rec.id];
       if (ent) {
         ent.online = true;
-        if (style) ent.style = style;
+        if (style) ent.style = sanitizeStyle(style);
       }
       socketToEntity.set(socket.id, rec.id);
       saveWorld();
@@ -198,7 +234,7 @@ io.on("connection", (socket) => {
       lon,
       heading: 0,
       gold: 60,
-      style: style || { skin: "#f1c27d", hair: "#1f130d", outfit: "#38bdf8" },
+      style: sanitizeStyle(style),
       alive: true,
       lastAction: "ลงจอดบนโลก 3D"
     };
@@ -212,17 +248,18 @@ io.on("connection", (socket) => {
     if (typeof cb === "function") cb({ ok: true, token: newToken, entityId });
   });
 
-  socket.on("player:move", ({ lat, lon, heading }) => {
+  socket.on("player:move", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
     if (!ent || !ent.alive) return;
-    if (typeof lat === "number" && typeof lon === "number") {
+
+    const { lat, lon, heading } = payload;
+    if (typeof lat === "number" && Number.isFinite(lat) && typeof lon === "number" && Number.isFinite(lon)) {
       ent.lat = Math.max(-85, Math.min(85, lat));
-      let normLon = lon;
-      while (normLon > 180) normLon -= 360;
-      while (normLon < -180) normLon += 360;
-      ent.lon = normLon;
-      if (typeof heading === "number") ent.heading = heading;
+      ent.lon = normalizeLon(lon);
+      if (typeof heading === "number" && Number.isFinite(heading)) {
+        ent.heading = heading;
+      }
       ent.lastAction = `เดินทาง (${ent.lat.toFixed(1)}°, ${ent.lon.toFixed(1)}°)`;
       io.emit("player:moved", { id: ent.id, lat: ent.lat, lon: ent.lon, heading: ent.heading });
     }
@@ -232,20 +269,16 @@ io.on("connection", (socket) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
     if (!ent || !style) return;
-    ent.style = {
-      skin: String(style.skin || "#f1c27d"),
-      hair: String(style.hair || "#1f130d"),
-      outfit: String(style.outfit || "#38bdf8")
-    };
+    ent.style = sanitizeStyle(style);
     saveWorld();
     io.emit("world:state", getPublicState());
   });
 
-  socket.on("nation:create", ({ name }) => {
+  socket.on("nation:create", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
     if (!ent) return;
-    const clean = String(name || "").trim().slice(0, 28);
+    const clean = String(payload.name || "").trim().slice(0, 28);
     if (!clean || ent.gold < 40) {
       socket.emit("world:notice", "ต้องมีทองอย่างน้อย 40 เพื่อสถาปนาประเทศ");
       return;
@@ -253,8 +286,14 @@ io.on("connection", (socket) => {
     ent.gold -= 40;
     const id = "nat-" + crypto.randomBytes(3).toString("hex");
     world.nations.push({
-      id, name: clean, color: COLORS[world.nations.length % COLORS.length],
-      food: 120, gold: 100, military: 40, leaderId: ent.id, atWarWith: []
+      id,
+      name: clean,
+      color: COLORS[world.nations.length % COLORS.length],
+      food: 120,
+      gold: 100,
+      military: 40,
+      leaderId: ent.id,
+      atWarWith: []
     });
     ent.nationId = id;
     pushEvent(`${ent.name} สถาปนาประเทศ "${clean}"`);
@@ -262,11 +301,11 @@ io.on("connection", (socket) => {
     io.emit("world:state", getPublicState());
   });
 
-  socket.on("nation:join", ({ nationId }) => {
+  socket.on("nation:join", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
     if (!ent) return;
-    const nat = world.nations.find((n) => n.id === nationId);
+    const nat = world.nations.find((n) => n.id === payload.nationId);
     if (!nat) return;
     ent.nationId = nat.id;
     pushEvent(`${ent.name} เข้าร่วม ${nat.name}`);
@@ -274,12 +313,12 @@ io.on("connection", (socket) => {
     io.emit("world:state", getPublicState());
   });
 
-  socket.on("nation:war", ({ targetNationId }) => {
+  socket.on("nation:war", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
     if (!ent || !ent.nationId) return;
     const myNat = world.nations.find((n) => n.id === ent.nationId);
-    const enemy = world.nations.find((n) => n.id === targetNationId);
+    const enemy = world.nations.find((n) => n.id === payload.targetNationId);
     if (!myNat || !enemy || myNat.id === enemy.id) return;
     if (!myNat.atWarWith.includes(enemy.id)) myNat.atWarWith.push(enemy.id);
     if (!enemy.atWarWith.includes(myNat.id)) enemy.atWarWith.push(myNat.id);
@@ -288,25 +327,30 @@ io.on("connection", (socket) => {
     io.emit("world:state", getPublicState());
   });
 
-  socket.on("cult:create", ({ name, tenet }) => {
+  socket.on("cult:create", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
     if (!ent) return;
-    const clean = String(name || "").trim().slice(0, 28);
+    const clean = String(payload.name || "").trim().slice(0, 28);
     if (!clean) return;
     const id = "cult-" + crypto.randomBytes(3).toString("hex");
-    world.cults.push({ id, name: clean, tenet: String(tenet || "ศรัทธาไร้ขอบเขต").trim().slice(0, 40), founderId: ent.id });
+    world.cults.push({
+      id,
+      name: clean,
+      tenet: String(payload.tenet || "ศรัทธาไร้ขอบเขต").trim().slice(0, 40),
+      founderId: ent.id
+    });
     ent.cultId = id;
     pushEvent(`${ent.name} ก่อตั้งลัทธิ "${clean}"`);
     saveWorld();
     io.emit("world:state", getPublicState());
   });
 
-  socket.on("cult:join", ({ cultId }) => {
+  socket.on("cult:join", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
     if (!ent) return;
-    const cult = world.cults.find((c) => c.id === cultId);
+    const cult = world.cults.find((c) => c.id === payload.cultId);
     if (!cult) return;
     ent.cultId = cult.id;
     pushEvent(`${ent.name} เข้าร่วมลัทธิ "${cult.name}"`);
@@ -314,10 +358,10 @@ io.on("connection", (socket) => {
     io.emit("world:state", getPublicState());
   });
 
-  socket.on("family:marry", ({ partnerId }) => {
+  socket.on("family:marry", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const a = entId && world.entities[entId];
-    const b = world.entities[partnerId];
+    const b = world.entities[payload.partnerId];
     if (!a || !b || a.id === b.id || a.spouseId || b.spouseId) return;
     a.spouseId = b.id;
     b.spouseId = a.id;
@@ -327,10 +371,10 @@ io.on("connection", (socket) => {
     io.emit("world:state", getPublicState());
   });
 
-  socket.on("chat:send", ({ message }) => {
+  socket.on("chat:send", (payload = {}) => {
     const entId = socketToEntity.get(socket.id);
     const ent = entId && world.entities[entId];
-    const text = String(message || "").trim().slice(0, 200);
+    const text = String(payload.message || "").trim().slice(0, 200);
     if (!ent || !text) return;
     io.emit("chat:msg", { id: Date.now(), sender: ent.name, text, time: Date.now() });
   });
